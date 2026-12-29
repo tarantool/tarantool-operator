@@ -1,25 +1,27 @@
-# Build the manager binary
-FROM golang:1.19.3 as builder
+# Operator image: the manager plus the instance manager binary.
+#
+#   docker build -t tarantool-operator:dev .
+#
+# The runtime image keeps a shell and cp on purpose. The install-tarantool-im
+# init container copies /tarantool-im into every Tarantool pod with cp.
+ARG GO_VERSION=1.26
+ARG ALPINE_VERSION=3.21
 
-WORKDIR /workspace
-# Copy the Go Modules manifests
-COPY go.mod go.mod
-COPY go.sum go.sum
-# cache deps before building and copying source so that we don't need to re-download as much
-# and so that source changes don't invalidate our downloaded layer
+FROM golang:${GO_VERSION} AS builder
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+WORKDIR /src
+COPY go.mod go.sum ./
 RUN go mod download
+COPY . ./
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+      go build -trimpath -ldflags="-s -w" -o /out/manager ./cmd/manager && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+      go build -trimpath -ldflags="-s -w" -o /out/tarantool-im ./cmd/instance-manager
 
-# Copy the go source
-COPY . .
-
-# Build
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o manager main.go
-
-# Use distroless as minimal base image to package the manager binary
-# Refer to https://github.com/GoogleContainerTools/distroless for more details
-FROM gcr.io/distroless/static:nonroot
-WORKDIR /
-COPY --from=builder /workspace/manager .
+FROM alpine:${ALPINE_VERSION} AS runtime
+RUN apk add --no-cache ca-certificates
+COPY --from=builder /out/manager /manager
+COPY --from=builder /out/tarantool-im /tarantool-im
 USER 65532:65532
-
 ENTRYPOINT ["/manager"]

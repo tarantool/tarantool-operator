@@ -1,0 +1,37 @@
+# Reference application image: Tarantool CE with the Lua modules the examples
+# use (vshard for sharding, crud for the router and storage roles, metrics for
+# the metrics-export role). It shows the contract. Bring your own image when
+# the application needs more.
+#
+#   docker build -f Dockerfile.tarantool -t tarantool-app:dev .
+#
+# The operator needs from an app image:
+#   - /usr/bin/tarantool, the path the instance manager supervises
+#   - the Lua modules named in config.groups.*.roles
+#   - nothing else: the operator injects the instance manager and the config
+ARG TARANTOOL_VERSION=3.9
+
+# The rocks are built in a stage with a toolchain. Some rockspecs need cmake and
+# git, and the rock server returns the git head (scm-1) for any rock without a
+# version. Released versions are pinned, dependencies included.
+FROM docker.io/tarantool/tarantool:${TARANTOOL_VERSION} AS rocks
+ARG CHECKS_VERSION=3.4.1
+ARG ERRORS_VERSION=2.2.1
+ARG VSHARD_VERSION=0.1.42
+ARG METRICS_VERSION=1.9.0
+ARG CRUD_VERSION=1.7.6
+# The image working directory is /opt/tarantool, and Tarantool searches
+# ./.rocks there, so rocks installed here need no path changes.
+WORKDIR /opt/tarantool
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates git unzip cmake build-essential; \
+    tt rocks install checks "${CHECKS_VERSION}"; \
+    tt rocks install errors "${ERRORS_VERSION}"; \
+    tt rocks install vshard "${VSHARD_VERSION}"; \
+    tt rocks install metrics "${METRICS_VERSION}"; \
+    tt rocks install crud "${CRUD_VERSION}"
+
+FROM docker.io/tarantool/tarantool:${TARANTOOL_VERSION}
+WORKDIR /opt/tarantool
+COPY --from=rocks /opt/tarantool/.rocks /opt/tarantool/.rocks

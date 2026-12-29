@@ -1,0 +1,182 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tarantool-operator.fullname" . }}-lifecycle
+  namespace: {{ include "tarantool-operator.namespace" . | quote }}
+  labels:
+    {{- include "tarantool-operator.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "tarantool-operator.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "tarantool-operator.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "tarantool-operator.serviceAccountName" . | quote }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      {{- if .Values.hostNetwork }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: manager
+          image: {{ include "tarantool-operator.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
+          args:
+            - --health-probe-bind-address={{ .Values.health.bindAddress | default ":8081" }}
+            - --metrics-bind-address={{ .Values.metrics.bindAddress | default ":8443" }}
+            {{- if .Values.metrics.secure }}
+            - --metrics-secure=true
+            {{- else }}
+            - --metrics-secure=false
+            {{- end }}
+            {{- if .Values.leaderElect }}
+            - --leader-elect
+            {{- else }}
+            - --leader-elect=false
+            {{- end }}
+            - --jobs-image={{ include "tarantool-operator.jobsImage" . }}
+            - --instance-manager-image={{ include "tarantool-operator.instanceManagerImage" . }}
+            - --max-concurrent-reconciles={{ .Values.maxConcurrentReconciles | default 10 }}
+            {{- $secretNS := include "tarantool-operator.secretNamespaces" . }}
+            {{- if $secretNS }}
+            - --secret-namespaces={{ $secretNS }}
+            {{- end }}
+            {{- if .Values.webhook.enabled }}
+            - --webhook-enabled=true
+            {{- end }}
+            {{- with .Values.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: metrics
+              containerPort: {{ include "tarantool-operator.metricsPort" . | int }}
+              protocol: TCP
+            {{- if .Values.webhook.enabled }}
+            - name: webhook
+              containerPort: {{ .Values.webhook.port | default 9443 }}
+              protocol: TCP
+            {{- end }}
+          {{- $trustOn := eq (include "tarantool-operator.trustBundleEnabled" . | toString) "true" }}
+          {{- $trustPath := printf "%s/%s" (.Values.trustBundle.mountPath | default "/etc/pki/ca-trust/extracted/dp") (.Values.trustBundle.key | default "ca-bundle.crt") }}
+          {{- if or .Values.env $trustOn }}
+          env:
+            {{- if $trustOn }}
+            - name: SSL_CERT_FILE
+              value: {{ $trustPath | quote }}
+            - name: CURL_CA_BUNDLE
+              value: {{ $trustPath | quote }}
+            - name: AWS_CA_BUNDLE
+              value: {{ $trustPath | quote }}
+            - name: REQUESTS_CA_BUNDLE
+              value: {{ $trustPath | quote }}
+            {{- end }}
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          {{- with .Values.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ include "tarantool-operator.healthPort" . | int }}
+            initialDelaySeconds: {{ .Values.health.livenessProbe.initialDelaySeconds | default 15 }}
+            periodSeconds: {{ .Values.health.livenessProbe.periodSeconds | default 20 }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: {{ include "tarantool-operator.healthPort" . | int }}
+            initialDelaySeconds: {{ .Values.health.readinessProbe.initialDelaySeconds | default 5 }}
+            periodSeconds: {{ .Values.health.readinessProbe.periodSeconds | default 10 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $roRoot := and .Values.securityContext .Values.securityContext.readOnlyRootFilesystem }}
+          {{- $mounts := .Values.extraVolumeMounts | default list }}
+          {{- if or .Values.webhook.enabled $trustOn $mounts $roRoot }}
+          volumeMounts:
+            {{- if $roRoot }}
+            - name: tmp
+              mountPath: /tmp
+            {{- end }}
+            {{- if .Values.webhook.enabled }}
+            - name: webhook-certs
+              mountPath: {{ .Values.webhook.certDir | default "/tmp/k8s-webhook-server/serving-certs" | quote }}
+              readOnly: true
+            {{- end }}
+            {{- if $trustOn }}
+            - name: dp-ca-bundle
+              mountPath: {{ .Values.trustBundle.mountPath | default "/etc/pki/ca-trust/extracted/dp" | quote }}
+              readOnly: true
+            {{- end }}
+            {{- with $mounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | default 10 }}
+      {{- $vols := .Values.extraVolumes | default list }}
+      {{- if or .Values.webhook.enabled $trustOn $vols $roRoot }}
+      volumes:
+        {{- if $roRoot }}
+        - name: tmp
+          emptyDir: {}
+        {{- end }}
+        {{- if .Values.webhook.enabled }}
+        - name: webhook-certs
+          secret:
+            secretName: {{ include "tarantool-operator.webhookSecretName" . | quote }}
+        {{- end }}
+        {{- if $trustOn }}
+        - name: dp-ca-bundle
+          secret:
+            secretName: {{ include "tarantool-operator.trustBundleSecretName" . | quote }}
+            items:
+              - key: {{ .Values.trustBundle.key | default "ca-bundle.crt" | quote }}
+                path: {{ .Values.trustBundle.key | default "ca-bundle.crt" | quote }}
+        {{- end }}
+        {{- with $vols }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

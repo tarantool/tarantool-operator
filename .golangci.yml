@@ -1,60 +1,185 @@
+version: "2"
+
 run:
-  timeout: 5m
-  go: '1.19'
+  tests: true
 
 linters:
-  enable-all: true
-  disable:
-    - nosnakecase # Replaced by 'unused'
-    - varcheck # Replaced by 'unused'
-    - deadcode # Replaced by 'unused
-    - golint # Replaced by 'revive'
-    - exhaustivestruct # Replaced by 'exhaustruct'
-    - interfacer # The repository of the linter has been archived by the owner
-    - scopelint # Replaced by 'exportloopref'
-    - ifshort # The repository of the linter has been deprecated by the owner
-    - maligned # Replaced by govet 'fieldalignment'
-    - structcheck # Replaced by 'unused'
-    - rowserrcheck # is disabled because of generics. You can track the evolution of the generics support by following the https://github.com/golangci/golangci-lint/issues/2649
-    - sqlclosecheck # is disabled because of generics. You can track the evolution of the generics support by following the https://github.com/golangci/golangci-lint/issues/2649
-    - wastedassign # is disabled because of generics. You can track the evolution of the generics support by following the https://github.com/golangci/golangci-lint/issues/2649
-
-    # Want to fix
-    - godox # we still have fixme's
-    - cyclop
+  # Explicit set — correctness + security + concurrency + clean code.
+  default: none
+  enable:
+    # Correctness baseline
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - bodyclose
+    - errorlint
+    - misspell
+    # Security / vuln-adjacent patterns (govulncheck is separate: make vulncheck)
+    - gosec
+    # Context discipline (operators must propagate reconcile ctx)
+    - noctx
+    - contextcheck
+    - fatcontext
+    # Concurrency / loops (Go 1.22+ loopvar semantics)
+    - copyloopvar
+    # Error hygiene
+    - errname
+    - nilerr
+    # Readability / complexity (tighter thresholds below)
+    - gocyclo
+    - nestif
     - funlen
-    - revive # dot-imports
-    - stylecheck # dot-imports
-    - gomnd # dot-imports
-    - lll
-    - gocognit # Need to refactor 2 functions
-    - nestif # Need to refactor 2 functions
-    - goimports # see https://github.com/golangci/golangci-lint/issues/1490
-    - depguard
-    - nakedret
-
-    # Not acceptable at all
-    - gochecknoinits
-    - exhaustruct
-    - gochecknoglobals
-    - paralleltest
-    - goerr113
-    - ireturn
-    - interfacebloat
-    - wrapcheck
-    - containedctx
-    - dupword
+    - gocritic
+    # DRY / duplicates
+    - dupl
+    - goconst
+    # Allocations / perf hints
+    - makezero
+    - prealloc
+    - wastedassign
+    # Serialization tags
+    - musttag
+    # Network / time footguns
+    - durationcheck
+    - nosprintfhostport
+    # Style / clarity
+    - revive
+    - forbidigo
     - nonamedreturns
-    - tagliatelle
-    - varnamelen
-    - nilnil
-    - godot
+    - nolintlint
+  settings:
+    errcheck:
+      check-type-assertions: true
+      # check-blank: true — отдельный debt; сейчас много осознанных _ = err в sinks/tests.
+    staticcheck:
+      checks:
+        - all
+        - "-ST1000" # package comment
+        - "-ST1003" # initialism naming (noisy with k8s)
+        - "-QF1001"
+        - "-QF1002"
+        - "-QF1003"
+        - "-QF1004"
+        - "-QF1005"
+        - "-QF1006"
+        - "-QF1007"
+        - "-QF1008"
+        - "-QF1009"
+        - "-QF1010"
+        - "-QF1011"
+        - "-QF1012"
+    errorlint:
+      comparison: true
+    gosec:
+      # errcheck/bodyclose already cover unhandled errors and HTTP bodies.
+      excludes:
+        - G104
+        - G204 # exec in instance-manager is intentional (container argv)
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+      disabled-checks:
+        - hugeParam # k8s structs are large by nature
+        - rangeValCopy
+        - unnamedResult # conflicts with nonamedreturns
+    gocyclo:
+      min-complexity: 18
+    nestif:
+      min-complexity: 7
+    funlen:
+      lines: 100
+      statements: 55
+    dupl:
+      threshold: 80
+    goconst:
+      min-len: 5
+      min-occurrences: 2
+      ignore-tests: true
+    forbidigo:
+      forbid:
+        - pattern: ^fmt\.Print(f|ln)?$
+          msg: use log/slog or controller-runtime log; fmt.Print* only in cmd/ or tests
+        - pattern: ^log\.(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)$
+          msg: use log/slog or controller-runtime log
+      exclude-godoc-examples: true
+    revive:
+      severity: warning
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: if-return
+        - name: increment-decrement
+        - name: var-declaration
+        - name: package-comments
+          disabled: true
+        - name: range
+        - name: receiver-naming
+        - name: time-naming
+        - name: unexported-return
+        - name: indent-error-flow
+        - name: errorf
+        - name: empty-block
+        - name: superfluous-else
+        - name: unused-parameter
+        - name: unreachable-code
+        - name: redefines-builtin-id
+        - name: early-return
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      # Tests: correctness/security, not size/complexity/dup metrics.
+      - linters:
+          - funlen
+          - dupl
+          - goconst
+          - gocyclo
+          - nestif
+          - gocritic
+          - prealloc
+        path: _test\.go
+      # fmt.Print allowed in CLI entrypoints.
+      - linters:
+          - forbidigo
+        path: cmd/
+      # Interceptor / MapFunc stubs often omit unused interface params by design.
+      - linters:
+          - revive
+        text: "unused-parameter"
+        path: _test\.go
+      - linters:
+          - funlen
+        path: internal/tt/scripts\.go
+      - linters:
+          - unused
+        path: api/v1alpha1/zz_generated.*\.go
+      # controller-gen / deepcopy noise
+      - linters:
+          - musttag
+        path: zz_generated.*\.go
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+      - zz_generated.*\.go$
 
-issues:
-  exclude-rules:
-    - path: 'test/mocks/(.+)\.go'
-      linters:
-        - forcetypeassert
-    - path: 'test/utils/(.+)\.go'
-      linters:
-        - gosec
+formatters:
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

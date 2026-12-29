@@ -1,0 +1,109 @@
+version: 1
+
+settings:
+  # Gate CI on high/critical. Locally: `make glint-readability` (medium) for debt.
+  min_severity: high
+  exclude:
+    - "**/zz_generated.*.go"
+    - "pkg/sdk/types/types.go"
+
+categories:
+  architecture:
+    rules:
+      long-function:
+        settings:
+          max_lines: 100
+        exceptions:
+          - files: "**/tt/scripts.go"
+            reason: go:embed loaders for shell ops scripts
+          - files: "**/tarantoolcluster_controller.go"
+            function: Reconcile
+            reason: entrypoint already split into helpers
+      cyclomatic-complexity:
+        settings:
+          max_complexity: 23
+        exceptions:
+          - files: "**/tarantoolcluster_controller.go"
+            function: Reconcile
+            reason: mode/observe branching in entrypoint
+          - files: "**/pipeline/pipeline.go"
+            function: Reconcile
+            reason: orchestrator delegates to pipeline_steps helpers
+      deep-nesting:
+        settings:
+          max_depth: 4
+
+  duplication:
+    rules:
+      duplicate-block: {}
+      cross-file-duplicate:
+        exceptions:
+          - files: "operators/tarantool/controller/tdbrestore_controller.go"
+            reason: ops controllers share import scaffold with tarantoolbackup
+
+  patterns:
+    rules:
+      scattered-construction:
+        settings:
+          max_sites: 3
+        exceptions:
+          - files: "**/instance_manager.go"
+            reason: workload probes aligned with chart defaults
+          - files: "**/workload/meta/meta.go"
+            reason: DefaultLabelScheme is the canonical label template
+          - files: "**/instance-manager/main.go"
+            reason: iproto probe config mirrors chart/runtime env contract
+          - files: "**/lifecycle/switchover.go"
+            reason: iproto dial config is built per-pod with local TLS/user context
+          - files: "**/instance/discover_runtime.go"
+            reason: iproto dial config is built per storage pod during runtime discover
+          - files: "**/adapt/vanilla.go"
+            reason: single vanilla Handle construction site
+          - files: "operators/tt/adapt/**"
+            reason: adapt layer projects CR graphs into Handle; scattered sites are product-specific
+      log-and-return-zero:
+        exceptions:
+          - files: "**/tarantoolcluster_controller.go"
+            reason: mapPod implements MapFunc ([]Request only); log is the visible signal
+      empty-struct-return:
+        exceptions:
+          - files: "**/restore_early.go"
+            reason: no requeue is success when restore is off or scaffold waits for workloads
+          - files: "**/pipeline/pipeline.go"
+            reason: pipeline finished without requeue
+          - files: "**/pipeline/pipeline_steps.go"
+            reason: step helpers return (Result, done, err); empty Result means continue
+          - files: "**/cluster_pipeline.go"
+            reason: nil cluster/handle guards are valid no-op reconcile exits
+          - files: "**/ttcluster_controller.go"
+            reason: ManagedProduct filter skips clusters owned by other operators
+          - files: "operators/tt/adapt/vanilla.go"
+            reason: vanilla Handle shell; product multi_cr adapt owns other construction sites
+      never-assigned-field:
+        exceptions:
+          - files: "pkg/sdk/types/types.go"
+            reason: PlatformSpec DTO fields are populated from CRD/adapt, not constructors
+      error-masking:
+        exceptions:
+          - files: "**/naming/naming.go"
+            reason: AtoiLabel defaults invalid k8s labels to 0
+      silent-error-handling:
+        exceptions:
+          - files: "**/naming/naming.go"
+            reason: AtoiLabel defaults invalid k8s labels to 0
+      shadow-variable: {}
+      reimplemented-stdlib: {}
+      empty-block: {}
+
+  security:
+    rules:
+      hardcoded-secret:
+        exceptions:
+          - files: "pkg/sdk/backup/env.go"
+            reason: Kubernetes env var and Secret key identifiers, not credential values
+          - files: "pkg/sdk/config/keys.go"
+            reason: Tarantool config YAML key names (credentials.users.password)
+
+  naming:
+    rules:
+      naming-convention: {}

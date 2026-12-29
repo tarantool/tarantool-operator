@@ -1,0 +1,456 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: tarantoolclusters.tarantool.example.org
+spec:
+  group: tarantool.example.org
+  names:
+    kind: TarantoolCluster
+    listKind: TarantoolClusterList
+    plural: tarantoolclusters
+    shortNames:
+    - tdbc
+    singular: tarantoolcluster
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.ready
+      name: Ready
+      type: boolean
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: TarantoolCluster is the TarantoolDB cluster resource (product
+          layer over TtCluster).
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: TarantoolClusterSpec is TarantoolDB cluster-wide settings
+              (RFC product layer).
+            properties:
+              backup:
+                description: Backup configures full (box.backup) scheduled backup
+                  (mapped to OpsDesire).
+                properties:
+                  destination:
+                    type: string
+                  enabled:
+                    type: boolean
+                  retention:
+                    format: int32
+                    type: integer
+                  s3SecretRef:
+                    type: string
+                  schedule:
+                    type: string
+                type: object
+              config:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              configStorage:
+                description: ConfigStorageSpec selects where the cluster config is
+                  stored (TarantoolCluster).
+                properties:
+                  file:
+                    description: FileConfigStorageSpec stores the full config in a
+                      Kubernetes Secret and ConfigMap.
+                    type: object
+                type: object
+              credentials:
+                description: CredentialsSpec holds client and portal warehouse accounts.
+                properties:
+                  clientUser:
+                    description: |-
+                      ClientUserSpec identifies the app client user. Password must come from a Secret —
+                      never embed plaintext in the CR Spec (audit logs / multi-tenant).
+                    properties:
+                      name:
+                        type: string
+                      passwordSecretRef:
+                        description: 'PasswordSecretRef selects Secret data key with
+                          the password (default key: password).'
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                    type: object
+                  users:
+                    additionalProperties:
+                      description: CredentialUserSpec is one Tarantool credentials.users
+                        entry from the portal.
+                      properties:
+                        passwordSecretRef:
+                          description: 'PasswordSecretRef selects Secret data key
+                            with the password (default key: password).'
+                          properties:
+                            key:
+                              description: The key of the secret to select from.  Must
+                                be a valid secret key.
+                              type: string
+                            name:
+                              default: ""
+                              description: |-
+                                Name of the referent.
+                                This field is effectively required, but due to backwards compatibility is
+                                allowed to be empty. Instances of this type with an empty value here are
+                                almost certainly wrong.
+                                More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                              type: string
+                            optional:
+                              description: Specify whether the Secret or its key must
+                                be defined
+                              type: boolean
+                          required:
+                          - key
+                          type: object
+                          x-kubernetes-map-type: atomic
+                        privileges:
+                          description: Privileges are Tarantool privilege grants when
+                            roles are empty (readOnly).
+                          items:
+                            description: CredentialPrivilege maps to Tarantool credentials.users.*.privileges
+                              entries.
+                            properties:
+                              permissions:
+                                items:
+                                  type: string
+                                type: array
+                              spaces:
+                                items:
+                                  type: string
+                                type: array
+                              universe:
+                                type: boolean
+                            type: object
+                          type: array
+                        roles:
+                          description: Roles are Tarantool roles (e.g. super). Empty
+                            with Privileges for read-only users.
+                          items:
+                            type: string
+                          type: array
+                      type: object
+                    description: |-
+                      Users are portal warehouse accounts rendered into Tarantool credentials.users
+                      (in addition to clientUser / admin). Key = username.
+                    type: object
+                type: object
+              credentialsSecret:
+                type: string
+              externalReplication:
+                description: ExternalReplication describes optional async replication
+                  targets (Phase 4).
+                properties:
+                  enabled:
+                    type: boolean
+                  endpoints:
+                    description: Endpoints are remote URIs (user@host:port) for sideGroup|applyJob|declareOnly.
+                    items:
+                      type: string
+                    type: array
+                  mode:
+                    description: Mode is async|sync (sync may be rejected when unsupported
+                      for the topology).
+                    type: string
+                  shards:
+                    description: Shards maps remote peers into storage replicasets
+                      (peerInShard).
+                    items:
+                      description: ExternalReplicationShard attaches remote instances
+                        to one storage shard index.
+                      properties:
+                        endpoints:
+                          description: Endpoints are remote peers for this shard (name
+                            optional → auto-generated).
+                          items:
+                            description: ExternalReplicationEndpoint is one remote
+                              instance URI.
+                            properties:
+                              name:
+                                description: Name is the Tarantool instance name in
+                                  config.yml (optional).
+                                type: string
+                              uri:
+                                description: URI is host:port or user@host:port (password
+                                  via existing credentials / URI user only).
+                                type: string
+                            type: object
+                          type: array
+                        shard:
+                          type: integer
+                      required:
+                      - shard
+                      type: object
+                    type: array
+                  strategy:
+                    description: |-
+                      Strategy selects how peers are applied: declareOnly|peerInShard|sideGroup|applyJob.
+                      Empty defaults to declareOnly (status-only, manual).
+                    type: string
+                type: object
+              image:
+                description: ImageSpec is a container image repository + tag.
+                properties:
+                  repository:
+                    type: string
+                  tag:
+                    type: string
+                type: object
+              jobsImage:
+                description: JobsImage overrides the tt/curl/kubectl image used for
+                  backup/restore/spaces Jobs.
+                type: string
+              spaces:
+                description: Spaces desired state (Phase 4). Applied via Job when
+                  fingerprint changes.
+                items:
+                  description: SpaceSpec is a declarative space definition applied
+                    by the operator Job.
+                  properties:
+                    engine:
+                      type: string
+                    format:
+                      description: Format is reserved; not applied by the Job yet
+                        (needs approved TDB schema path).
+                      type: string
+                    grants:
+                      description: Grants are reserved API; not applied by the Job
+                        yet.
+                      items:
+                        properties:
+                          privileges:
+                            items:
+                              type: string
+                            type: array
+                          user:
+                            type: string
+                        type: object
+                      type: array
+                    indexes:
+                      description: Indexes are reserved API; Job applies name/engine
+                        only today.
+                      items:
+                        properties:
+                          name:
+                            type: string
+                          parts:
+                            items:
+                              type: string
+                            type: array
+                          type:
+                            type: string
+                          unique:
+                            type: boolean
+                        required:
+                        - name
+                        type: object
+                      type: array
+                    name:
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+              tls:
+                description: TLSSpec is managed server TLS (cert-manager / BYO Secret
+                  mount + iproto.ssl).
+                properties:
+                  enabled:
+                    type: boolean
+                  existingSecret:
+                    type: string
+                  mountPath:
+                    type: string
+                type: object
+              trustBundle:
+                description: |-
+                  LocalObjectReference contains enough information to let you locate the
+                  referenced object inside the same namespace.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+            required:
+            - configStorage
+            - image
+            type: object
+          status:
+            description: TarantoolClusterStatus mirrors TtCluster aggregate view for
+              product users.
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              configPublishFingerprint:
+                type: string
+              externalReplicationReady:
+                description: ExternalReplicationReady reports whether endpoints are
+                  configured.
+                type: boolean
+              failure:
+                description: 'Failure mirrors the TtCluster failure: reason, message,
+                  fix and the object at fault.'
+                properties:
+                  fix:
+                    description: Fix is one actionable next step.
+                    type: string
+                  message:
+                    description: Message is the error text without the fix hint.
+                    type: string
+                  objectKind:
+                    description: ObjectKind and ObjectName name the Kubernetes object
+                      at fault, when known.
+                    type: string
+                  objectName:
+                    type: string
+                  reason:
+                    description: Reason is a stable CamelCase identifier of the failing
+                      step.
+                    type: string
+                required:
+                - reason
+                type: object
+              groups:
+                items:
+                  description: GroupStatus is aggregate status per config group.
+                  properties:
+                    name:
+                      type: string
+                    readyReplicas:
+                      format: int32
+                      type: integer
+                    replicas:
+                      format: int32
+                      type: integer
+                  type: object
+                type: array
+              phase:
+                type: string
+              ready:
+                type: boolean
+              replicasets:
+                items:
+                  description: GroupReplicaStatus is per-replicaset status on TtCluster.
+                  properties:
+                    group:
+                      type: string
+                    name:
+                      type: string
+                    readyReplicas:
+                      format: int32
+                      type: integer
+                    replicas:
+                      format: int32
+                      type: integer
+                  type: object
+                type: array
+              spacesFingerprint:
+                description: SpacesFingerprint is hash/fingerprint of applied spaces.
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -1,0 +1,19 @@
+# One shard of three instances, and one router, on the native sharding roles
+# (see minimal.yaml). The replica count follows the number of instances listed.
+# Their names here are labels: the operator names the pods storages-001-0 to
+# storages-001-2 and maps these by position. Election picks the leader.
+#
+#   helm upgrade --install demo ./charts/tarantool-cluster -n tarantool-demo \
+#     -f charts/tarantool-cluster/examples/minimal.yaml \
+#     -f charts/tarantool-cluster/examples/three-replicas.yaml \
+#     --set image.repository=<your app image> --set image.tag=<tag> \
+#     --set storage.persistence.storageClassName=<class>
+config:
+  groups:
+    storages:
+      replicasets:
+        shard-a:
+          instances:
+            shard-a-0: {}
+            shard-a-1: {}
+            shard-a-2: {}

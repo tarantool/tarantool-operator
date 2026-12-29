@@ -1,0 +1,4 @@
+name: tarantool-operator-queries
+version: 0.0.1
+libraryPathDependencies:
+  - codeql/go-all: "*"

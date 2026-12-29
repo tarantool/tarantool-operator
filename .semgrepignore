@@ -1,0 +1,5 @@
+# CRD OpenAPI embeds corev1 Pod/Container schemas (allowPrivilegeEscalation,
+# readOnlyRootFilesystem, …). Semgrep kubernetes rules treat those as live PodSpecs.
+config/crd/
+charts/**/files/crds/
+charts/**/crds/

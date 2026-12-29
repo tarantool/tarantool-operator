@@ -1,16 +1,11 @@
-# More info: https://docs.docker.com/engine/reference/builder/#dockerignore-file
-# Ignore build and test binaries.
-.git/
-bin/
-testbin/
-.idea/
-.kustomize/
-.github/
-hack/
-doc/
-assets/
-examples/
-helm-charts/
-sidecar/
-test/
-config/
+**/*_test.go
+**/bin/
+**/.git/
+docs/
+QUALITY.md
+README.md
+*.md
+.gitlab-ci.yml
+Makefile
+.glint.yaml
+.golangci.yml
