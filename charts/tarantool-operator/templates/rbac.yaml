@@ -1,0 +1,120 @@
+{{- if .Values.rbac.create }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "tarantool-operator.fullname" . }}-leader-election
+  namespace: {{ include "tarantool-operator.namespace" . | quote }}
+  labels:
+    {{- include "tarantool-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "tarantool-operator.fullname" . }}-leader-election
+  namespace: {{ include "tarantool-operator.namespace" . | quote }}
+  labels:
+    {{- include "tarantool-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "tarantool-operator.fullname" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "tarantool-operator.serviceAccountName" . | quote }}
+    namespace: {{ include "tarantool-operator.namespace" . | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "tarantool-operator.fullname" . }}-manager
+  labels:
+    {{- include "tarantool-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, persistentvolumeclaims, configmaps, events]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [servicemonitors, prometheusrules]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [tarantool.example.org]
+    resources: [tarantoolclusters, tarantoolstorages, tarantoolrouters, tarantoolbackups, tarantoolrestores, ttclusters, ttreplicasets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [tarantool.example.org]
+    resources: [tarantoolclusters/status, tarantoolstorages/status, tarantoolrouters/status, tarantoolbackups/status, tarantoolrestores/status, ttclusters/status, ttreplicasets/status]
+    verbs: [get, update, patch]
+  - apiGroups: [tarantool.example.org]
+    resources: [tarantoolstorages/scale, tarantoolrouters/scale, ttreplicasets/scale]
+    verbs: [get, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "tarantool-operator.fullname" . }}-manager
+  labels:
+    {{- include "tarantool-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "tarantool-operator.fullname" . }}-manager
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "tarantool-operator.serviceAccountName" . | quote }}
+    namespace: {{ include "tarantool-operator.namespace" . | quote }}
+---
+# Authn/authz for secure metrics (TokenReview + SubjectAccessReview).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "tarantool-operator.fullname" . }}-metrics-auth
+  labels:
+    {{- include "tarantool-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "tarantool-operator.fullname" . }}-metrics-auth
+  labels:
+    {{- include "tarantool-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "tarantool-operator.fullname" . }}-metrics-auth
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "tarantool-operator.serviceAccountName" . | quote }}
+    namespace: {{ include "tarantool-operator.namespace" . | quote }}
+---
+# Grant this to Prometheus / scrapers (no binding by default).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "tarantool-operator.fullname" . }}-metrics-reader
+  labels:
+    {{- include "tarantool-operator.labels" . | nindent 4 }}
+rules:
+  - nonResourceURLs: ["/metrics"]
+    verbs: [get]
+{{- end }}

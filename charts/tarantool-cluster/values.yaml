@@ -1,0 +1,259 @@
+##############################################################################
+# Standalone TarantoolDB chart — full values reference (kind / any kube)
+#
+# Safe defaults: small cluster, most optional features OFF.
+# Enable knobs as needed; see examples/ for overlays.
+# CR mapping: templates/multicr.yaml (TarantoolCluster + TarantoolStorage + TarantoolRouters).
+##############################################################################
+
+app:
+  name: tarantool
+
+# --- Config delivery (TarantoolCluster.configStorage) ------------------------------
+# File-backed config Secret and ConfigMap. This is the only supported type.
+configDelivery:
+  type: file
+
+# --- Identity ----------------------------------------------------------------
+# CR metadata.name + app.kubernetes.io/instance (owned pods/PVCs prefix).
+name: demo
+nameOverride: ""
+fullnameOverride: ""
+
+# Target namespace for CR + companion Secrets/RBAC.
+# Empty → helm --namespace / .Release.Namespace.
+namespace: ""
+#   tarantool-demo
+
+# Extra labels/annotations on the TarantoolDB object (not on workload pods).
+labels: {}
+#   team: platform
+annotations: {}
+#   tarantool.example.org/reconciliationLoop: disabled  # break-glass
+
+# --- Images ------------------------------------------------------------------
+# App (storage/router). For kind: load image then keep repository/tag short.
+image:
+  repository: tarantool-app
+  tag: "dev"
+  pullPolicy: IfNotPresent
+
+# Optional registry prefix for all images (spec.global.imageRegistry). Empty = unused.
+global:
+  imageRegistry: ""
+
+# Override jobs image on the CR (bootstrap/publish/backup/restore).
+# Empty → operator flag --jobs-image / TARANTOOL_JOBS_IMAGE.
+jobsImage: ""
+#   registry.example.com/tarantool-jobs:0.1.0
+
+# Client password Secret (chart-managed). Extra Tarantool users → credentials.users on TarantoolCluster.
+clientPasswordSecret:
+  create: true
+  # name: ""          # default: {name}-client-password
+  key: password
+
+# credentials:
+#   users:
+#     appwriter:
+#       passwordSecretRef:
+#         name: demo-writer-password
+#         key: password
+#       roles: [super]
+
+# --- Scheduling (Kubernetes pod templates; topology in config.groups) ----------
+placement:
+  nodeSelector: {}
+  #   disk: ssd
+  tolerations: []
+  #   - key: dedicated
+  #     operator: Exists
+  #     effect: NoSchedule
+  affinity: {}
+
+storage:
+  resources: {}
+  #   requests:
+  #     cpu: "1"
+  #     memory: 2Gi
+  #   limits:
+  #     memory: 2Gi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  templateLabels: {}
+  #   tarantool.example.org/component: storage
+  templateAnnotations: {}
+  #   prometheus.io/scrape: "true"
+  #   vault.hashicorp.com/agent-inject: "true"
+  shardTemplateLabels: {}
+  #   "0":
+  #     tarantool.example.org/component: storage
+  #   "1":
+  #     tarantool.example.org/component: storage-1
+  shardTemplateAnnotations: {}
+  # initContainers: []     # rendered into the replicaset podTemplate
+  # containers: []        # sidecars; set resources per container
+  # volumes: []
+  # volumeMounts: []      # mounted into tarantool container
+  # env: []
+  persistence:
+    storageClassName: ""      # REQUIRED. The operator does not assume a default. kubectl get storageclass
+    dataSize: 1Gi
+    wal:
+      enabled: false          # separate WAL PVC at /wal
+      size: 1Gi
+      storageClassName: ""    # empty → same as data
+
+router:
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  templateLabels: {}
+  templateAnnotations: {}
+  # initContainers: []     # rendered into the replicaset podTemplate
+  # containers: []
+  # volumes: []
+  # volumeMounts: []
+  # env: []
+
+# --- Tarantool 3 config (go-config tier 2/3) -----------------------------------
+# Application knobs + topology (groups.replicasets/instances) live here.
+config:
+  global:
+    log:
+      level: info                      # fatal|syserror|error|crit|warn|info|verbose|debug
+    memtx:
+      memory: 268435456                # 256Mi
+    sharding:
+      bucket_count: 30000
+    snapshot:
+      count: 2
+      by:
+        interval: 3600                 # seconds
+    wal:
+      mode: write                      # none|write|fsync
+    replication:
+      timeout: 1                       # seconds
+      failover: election
+  groups:
+    routers:
+      roles:
+        - roles.crud-router
+    storages:
+      roles:
+        - roles.crud-storage
+  # External replication peers — config overlay (not a separate values knob):
+  #   external:
+  #     replicasets:
+  #       replicaset-external-0:
+  #         instances:
+  #           peer-0:
+  #             iproto:
+  #               advertise:
+  #                 client: remote-host:3301
+  #               listen:
+  #                 - uri: remote-host:3301
+
+# --- TLS (iproto) ------------------------------------------------------------
+tls:
+  enabled: false
+  existingSecret: ""                  # BYO; empty + enabled → {instance}-tls-certificate
+  mountPath: /etc/tarantool/tls
+
+# --- Trust bundle (outbound TLS: S3/rclone/curl) ------------------------------
+# Lifecycle mounts Secret key ca-bundle.crt → SSL_CERT_FILE when the Secret exists
+# (or when existingSecret is set on the CR). Typical source: trust-manager Bundle.
+# Does NOT create a Bundle CR.
+trustBundle:
+  enabled: false                      # when true, set Spec.trustBundle (even if secret name is default)
+  existingSecret: ""                  # empty → {name}-ca-certificate-bundle
+  autoReload: true                    # recreate pods when Secret ca-bundle.crt changes
+
+# --- Spaces (declarative Job; optional spec.spaces — not config overlay) ------
+# spaces:
+#   - name: demo_space
+#     engine: memtx
+
+# --- Backup (independent modes; shared S3) -----------------------------------
+backup:
+  destination: ""                     # s3://bucket/prefix — required if any mode on
+  # S3 credentials: always a pre-created Secret (never access keys in Helm values).
+  # Addressing (set on the Secret — scripts honor these, do not force path-style if set):
+  #   MinIO / on-prem (path-style):
+  #     RCLONE_S3_ENDPOINT, RCLONE_S3_PROVIDER=Minio, RCLONE_S3_FORCE_PATH_STYLE=true
+  #   AWS / virtual-hosted:
+  #     AWS_REGION, RCLONE_S3_PROVIDER=AWS, RCLONE_S3_FORCE_PATH_STYLE=false
+  #   kubectl -n <ns> create secret generic demo-s3 \
+  #     --from-literal=AWS_ACCESS_KEY_ID=... \
+  #     --from-literal=AWS_SECRET_ACCESS_KEY=... \
+  #     --from-literal=AWS_REGION=ru-msk \
+  #     --from-literal=RCLONE_S3_ENDPOINT=http://minio.minio.svc:9000 \
+  #     --from-literal=RCLONE_S3_FORCE_PATH_STYLE=true
+  s3SecretName: demo-s3
+  # Deprecated: always false. Setting true fails the render (keys must not be in values).
+  boxBackup:
+    enabled: false                    # box.backup.start/stop (vinyl-safe); typical default mode
+    schedule: "0 22 * * *"
+    retentionCount: 7
+
+# --- Restore (one-shot; blocks workload reconcile until done) ----------------
+restore:
+  enabled: false
+  destination: ""                     # empty → backup.destination
+  s3SecretName: ""                    # empty → backup.s3SecretName
+  archive: ""                         # empty → latest by kind
+  kind: auto                          # auto|box|hot-memtx|replica-cold|full
+  includeWal: true
+
+# --- Observability (Prometheus) ----------------------------------------------
+# enabled: true → metrics Service + ServiceMonitor + PrometheusRule (kube-prometheus-stack).
+# For external/static Prometheus: enabled: true, serviceMonitor: false, prometheusRule: false.
+observability:
+  enabled: false
+  serviceMonitor: true                # set false when Prometheus scrapes {name}-metrics manually
+  prometheusRule: true              # set false to skip TargetDown alert rule
+  interval: 30s
+  scrapePath: /metrics
+  scheme: ""                        # empty → http, or https when tls.enabled
+
+# --- Managed Services (operator-owned) ---------------------------------------
+# Headless DNS Services stay on by default ({name}-router, {name}-storage-N).
+# Optional client VIP: {name}-access.
+managedServices:
+  router:
+    enabled: false                    # {name}-access → router pods
+    type: ClusterIP                   # ClusterIP|NodePort|LoadBalancer
+    annotations: {}
+  routerHeadless:
+    enabled: true                     # required for router Pod subdomain DNS
+    annotations: {}
+  storageHeadless:
+    enabled: true                     # required for storage Pod subdomain DNS
+    annotations: {}
+  additional: []
+  # Legacy per-resource toggles (use observability.* instead):
+  # metrics: { enabled: false }
+  # serviceMonitor: { enabled: false, interval: 30s, scrapePath: /metrics }
+  # prometheusRule: { enabled: false }
+
+# --- Pod recovery (opt-in bounce Failed/NodeLost; default off) ---------------
+podRecovery:
+  enabled: false
+  mode: OnFailure
+
+# --- Cluster lifecycle policies ----------------------------------------------
+# retain (default): PVCs data-<pod> and wal-<pod> survive cluster deletion without owner.
+# delete: PVCs are removed with the cluster.
+# Remove retained PVCs: kubectl delete pvc -n <namespace> -l app.kubernetes.io/instance=<name>
+pvcRetention: retain                  # retain|delete
+scaleDownPolicy: Forbid               # Forbid|Force
+primaryUpdateMethod: restart          # restart|switchover
+
+# --- Jobs ServiceAccount (ops Jobs run in the cluster namespace) --------------
+# Distinct from the operator controller SA. Empty name → {name}-jobs.
+jobsServiceAccount:
+  create: true
+  name: ""
+  # Grants pods get/list/delete for restore Job kubectl.

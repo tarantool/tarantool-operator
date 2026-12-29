@@ -1,257 +1,185 @@
-# VERSION defines the project version for the bundle.
-# Update this value when you upgrade the version of your project.
-# To re-generate a bundle for another specific version without changing the standard setup, you can:
-# - use the VERSION as arg of the bundle target (e.g make bundle VERSION=0.0.2)
-# - use environment variables to overwrite this value (e.g export VERSION=0.0.2)
-VERSION ?= 1.0.0-rc1
+CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.16.5
+GOLANGCI_LINT ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+GOVULNCHECK ?= go run golang.org/x/vuln/cmd/govulncheck@latest
+NILAWAY ?= go run go.uber.org/nilaway/cmd/nilaway@latest
+GO_ARCH_LINT ?= go run github.com/fe3dback/go-arch-lint@v1.16.0
+GREMLINS ?= gremlins
+MUTATION_PKG ?= ./pkg/sdk/config
+MUTATION_EFFICACY ?= 55
+STRESS_COUNT ?= 100
+STRESS_PKGS ?= ./pkg/sdk/config/... ./pkg/sdk/instance/...
+# Fuzz defaults (override: make fuzz FUZZ_TIME=5m FUZZ_PKG=./pkg/sdk/config)
+FUZZ_PKG ?= ./pkg/sdk/config
+FUZZ_FUNC ?= FuzzStableCollectorDigest
+FUZZ_TIME ?= 30s
+# Pin for CI (go-builder has no glint in PATH). Override: GLINT=glint make glint
+GLINT ?= go run github.com/aiseeq/glint/cmd/glint@v1.4.2
 
-# CHANNELS define the bundle channels used in the bundle.
-# Add a new line here if you would like to change its default config. (E.g CHANNELS = "candidate,fast,stable")
-# To re-generate a bundle for other specific channels without changing the standard setup, you can:
-# - use the CHANNELS as arg of the bundle target (e.g make bundle CHANNELS=candidate,fast,stable)
-# - use environment variables to overwrite this value (e.g export CHANNELS="candidate,fast,stable")
-ifneq ($(origin CHANNELS), undefined)
-BUNDLE_CHANNELS := --channels=$(CHANNELS)
-endif
+.PHONY: images image-operator image-jobs image-app generate test test-race test-stress vet lint lint-paranoid archlint mutation nilaway fuzz vulncheck build-strict glint glint-readability build tidy check check-paranoid e2e-k3s verify-crd verify-open cover charts-sync-crd charts-apply-crd charts-lint charts-lint-ci
 
-# DEFAULT_CHANNEL defines the default channel used in the bundle.
-# Add a new line here if you would like to change its default config. (E.g DEFAULT_CHANNEL = "stable")
-# To re-generate a bundle for any other default channel without changing the default setup, you can:
-# - use the DEFAULT_CHANNEL as arg of the bundle target (e.g make bundle DEFAULT_CHANNEL=stable)
-# - use environment variables to overwrite this value (e.g export DEFAULT_CHANNEL="stable")
-ifneq ($(origin DEFAULT_CHANNEL), undefined)
-BUNDLE_DEFAULT_CHANNEL := --default-channel=$(DEFAULT_CHANNEL)
-endif
-BUNDLE_METADATA_OPTS ?= $(BUNDLE_CHANNELS) $(BUNDLE_DEFAULT_CHANNEL)
+tidy:
+	go mod tidy
 
-# IMAGE_TAG_BASE defines the docker.io namespace and part of the image name for remote images.
-# This variable is used to construct full image tags for bundle and catalog images.
-#
-# For example, running 'make bundle-build bundle-push catalog-build catalog-push' will build and push both
-# tarantool.io/tarantool-operator-ce-bundle:$VERSION and tarantool.io/tarantool-operator-ce-catalog:$VERSION.
-IMAGE_TAG_BASE ?= tarantool.io/tarantool-operator-ce
+generate:
+	$(CONTROLLER_GEN) object paths="./pkg/sdk/api/common/..."
+	$(CONTROLLER_GEN) object paths="./operators/tt/api/..."
+	$(CONTROLLER_GEN) object paths="./operators/tarantool/api/..."
+	$(CONTROLLER_GEN) crd:crdVersions=v1,generateEmbeddedObjectMeta=true paths="./operators/tt/api/..." output:crd:artifacts:config=config/crd/bases
+	$(CONTROLLER_GEN) crd:crdVersions=v1,generateEmbeddedObjectMeta=true paths="./operators/tarantool/api/..." output:crd:artifacts:config=config/crd/bases
+	$(MAKE) charts-sync-crd
+	@echo "NOTE: run make verify-crd after API changes (optional EXTERNAL_CRD=…)."
 
-# BUNDLE_IMG defines the image:tag used for the bundle.
-# You can use it as an arg. (E.g make bundle-build BUNDLE_IMG=<some-registry>/<project-name-bundle>:<tag>)
-BUNDLE_IMG ?= $(IMAGE_TAG_BASE)-bundle:v$(VERSION)
+charts-sync-crd:
+	mkdir -p charts/tarantool-operator/files/crds
+	cp config/crd/bases/tarantool.example.org_tarantoolclusters.yaml \
+		charts/tarantool-operator/files/crds/tarantoolcluster.yaml
+	cp config/crd/bases/tarantool.example.org_tarantoolstorages.yaml \
+		charts/tarantool-operator/files/crds/tarantoolstorage.yaml
+	cp config/crd/bases/tarantool.example.org_tarantoolrouters.yaml \
+		charts/tarantool-operator/files/crds/tarantoolrouters.yaml
+	cp config/crd/bases/tarantool.example.org_tarantoolbackups.yaml \
+		charts/tarantool-operator/files/crds/tarantoolbackup.yaml
+	cp config/crd/bases/tarantool.example.org_tarantoolrestores.yaml \
+		charts/tarantool-operator/files/crds/tarantoolrestore.yaml
+	cp config/crd/bases/tarantool.example.org_ttclusters.yaml \
+		charts/tarantool-operator/files/crds/ttcluster.yaml
+	cp config/crd/bases/tarantool.example.org_ttreplicasets.yaml \
+		charts/tarantool-operator/files/crds/ttreplicaset.yaml
 
-# BUNDLE_GEN_FLAGS are the flags passed to the operator-sdk generate bundle command
-BUNDLE_GEN_FLAGS ?= -q --overwrite --version $(VERSION) $(BUNDLE_METADATA_OPTS)
+# Out-of-band CRD apply (when crds.install=false). Safe on upgrade; uses SSA.
+charts-apply-crd:
+	kubectl apply --server-side --force-conflicts \
+		-f charts/tarantool-operator/files/crds/
 
-# USE_IMAGE_DIGESTS defines if images are resolved via tags or digests
-# You can enable this value if you would like to use SHA Based Digests
-# To enable set flag to true
-USE_IMAGE_DIGESTS ?= false
-ifeq ($(USE_IMAGE_DIGESTS), true)
-	BUNDLE_GEN_FLAGS += --use-image-digests
-endif
+# charts-sync-tdb-cr removed: multi-CR only (no legacy TarantoolDB template).
 
-# Image URL to use all building/pushing image targets
-REPO ?= tarantool/tarantool-operator
-IMG ?= ${REPO}:${VERSION}
-# ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.
-ENVTEST_K8S_VERSION = 1.24.2
+charts-lint: charts-lint-ci
 
-# Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
-ifeq (,$(shell go env GOBIN))
-GOBIN=$(shell go env GOPATH)/bin
-else
-GOBIN=$(shell go env GOBIN)
-endif
+# CI: charts are self-contained, no helm dependency step.
+charts-lint-ci:
+	helm lint ./charts/tarantool-operator ./charts/tarantool-cluster
+	helm template smoke ./charts/tarantool-cluster -n tarantool-demo --set storage.persistence.storageClassName=standard >/dev/null
+	helm template smoke ./charts/tarantool-cluster -n tarantool-demo --set storage.persistence.storageClassName=standard -f ./charts/tarantool-cluster/examples/ce.yaml >/dev/null
+	@for f in ./charts/tarantool-cluster/examples/*.yaml; do \
+		helm template smoke ./charts/tarantool-cluster -n tarantool-demo --set storage.persistence.storageClassName=standard -f $$f >/dev/null || { echo "ERROR: example $$f does not render" >&2; exit 1; }; done
+	@if ! helm template smoke ./charts/tarantool-cluster -n tarantool-demo --set storage.persistence.storageClassName=standard | grep -q 'kind: TarantoolCluster'; then \
+		echo "ERROR: chart must render TarantoolCluster" >&2; exit 1; fi
+	@out=$$(helm template smoke ./charts/tarantool-cluster -n tarantool-demo --set storage.persistence.storageClassName=standard -f ./charts/tarantool-cluster/ci/pod-extras-values.yaml); \
+	for want in 'name: init-perm' 'mountPath: /extra' 'name: FOO' 'name: sidecar' 'disk: ssd'; do \
+		echo "$$out" | grep -q "$$want" || { echo "ERROR: pod extras not rendered: $$want" >&2; exit 1; }; done
+	@if helm template smoke ./charts/tarantool-cluster -n tarantool-demo --set storage.persistence.storageClassName=standard | grep -q '^    wal:'; then \
+		echo "ERROR: a WAL volume is rendered while storage.persistence.wal.enabled is false" >&2; exit 1; fi
+	@helm template smoke ./charts/tarantool-cluster -n tarantool-demo --set storage.persistence.storageClassName=standard --set storage.persistence.wal.enabled=true | grep -q '^    wal:' || { echo "ERROR: wal.enabled=true renders no WAL volume" >&2; exit 1; }
+	@helm template smoke ./charts/tarantool-cluster -n tarantool-demo --set storage.persistence.storageClassName=standard | grep -q 'pods/exec' || { echo "ERROR: the jobs Role lacks pods/exec, backup member Jobs cannot copy files" >&2; exit 1; }
+	helm template smoke ./charts/tarantool-operator -n tarantool-system >/dev/null
+	@helm template smoke ./charts/tarantool-operator -n tarantool-system | grep -q 'kind: CustomResourceDefinition'
+	@if helm template smoke ./charts/tarantool-operator -n tarantool-system --set crds.install=false | grep -q 'kind: CustomResourceDefinition'; then \
+		echo "ERROR: CRD rendered when crds.install=false" >&2; exit 1; fi
 
-# Setting SHELL to bash allows bash commands to be executed by recipes.
-# Options are set to exit when a recipe line exits non-zero or a piped command fails.
-SHELL = /usr/bin/env bash -o pipefail
-.SHELLFLAGS = -ec
+verify-crd:
+	bash ./scripts/verify-crd.sh
 
-.PHONY: all
-all: build
+verify-open:
+	bash ./scripts/verify-open.sh
+	GOPRIVATE= GOFLAGS=-mod=readonly go build ./...
 
-##@ General
+test:
+	go test ./... -count=1
 
-# The help target prints out all targets with their descriptions organized
-# beneath their categories. The categories are represented by '##@' and the
-# target descriptions by '##'. The awk commands is responsible for reading the
-# entire set of makefiles included in this invocation, looking for lines of the
-# file as xyz: ## something, and then pretty-format the target and help. Then,
-# if there's a line with ##@ something, that gets pretty-printed as a category.
-# More info on the usage of ANSI control characters for terminal formatting:
-# https://en.wikipedia.org/wiki/ANSI_escape_code#SGR_parameters
-# More info on the awk command:
-# http://linuxcommand.org/lc3_adv_awk.php
+# Race detector + checkptr (stdlib nil-pointer checks in tests).
+test-race:
+	go test -race -count=1 -gcflags=all=-d=checkptr=2 ./...
 
-.PHONY: help
-help: ## Display this help.
-	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_0-9-]+:.*?##/ { printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
+# Stress flaky/race-prone packages (not full ./... — too slow in CI).
+test-stress:
+	go test -count=$(STRESS_COUNT) $(STRESS_PKGS)
 
-##@ Development
+# Layer boundaries (operators → sdk, sdk ↛ product Kind). See .go-arch-lint.yml and pkg/sdk/ARCHITECTURE.md.
+archlint:
+	$(GO_ARCH_LINT) check
 
-.PHONY: manifests
-manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
-	$(CONTROLLER_GEN) rbac:roleName=manager-role crd webhook paths="./..." \
-		crd:generateEmbeddedObjectMeta=true,maxDescLen=0 \
-		output:crd:artifacts:config=config/crd/bases
+# Mutation testing efficacy gate (requires: go install github.com/go-gremlins/gremlins/cmd/gremlins@latest).
+mutation:
+	$(GREMLINS) unleash $(MUTATION_PKG) --config gremlins.yml --threshold-efficacy $(MUTATION_EFFICACY)
 
-.PHONY: generate
-generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
-	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./..."
+lint:
+	$(GOLANGCI_LINT) run ./...
 
-.PHONY: fmt
-fmt: ## Run go fmt against code.
-	go fmt ./...
+# All linters enabled (see .golangci.paranoid.yml). Advisory until debt cleared.
+lint-paranoid:
+	$(GOLANGCI_LINT) run -c .golangci.paranoid.yml ./...
 
-.PHONY: vet
-vet: ## Run go vet against code.
+# Uber NilAway — nil→dereference paths (slow; scoped packages in scripts/nilaway-packages.txt).
+nilaway:
+	@pkg=$$(grep -v '^\#' scripts/nilaway-packages.txt | grep -v '^$$' | tr '\n' ' '); \
+	$(NILAWAY) -exclude-test-files $$pkg
+
+# Native Go fuzzing (Go 1.18+). Corpus stored in testdata/fuzz/Fuzz*/.
+fuzz:
+	go test $(FUZZ_PKG) -run='^$$' -fuzz=$(FUZZ_FUNC) -fuzztime=$(FUZZ_TIME)
+
+# CVE graph (stdlib + deps).
+vulncheck:
+	$(GOVULNCHECK) ./...
+
+# Go has no GCC-style -werror: vet + full rebuild (-a) is the strict build gate.
+build-strict: vet
+	CGO_ENABLED=0 go build -trimpath -a -o bin/manager ./cmd/manager
+	CGO_ENABLED=0 go build -trimpath -a -o bin/tarantool-im ./cmd/instance-manager
+
+# Domain coverage bar: ./operators/tarantool/... ./pkg/sdk/... ≥95% (see QUALITY.md).
+# Soft-excludes: zz_generated*.go, SetupWithManager / watch wiring (tarantoolcluster_controller.go lines ≥600).
+cover:
+	@# -coverpkg so leaf packages (network/recovery/meta) exercised via facades count.
+	go test ./operators/tarantool/... ./pkg/sdk/... -coverpkg=./operators/tarantool/...,./pkg/sdk/... -coverprofile=coverage.raw -covermode=atomic
+	@# Exclude generated deepcopy and manager wiring (module path contains ":" — match by filename regex).
+	@python3 -c 'import re; p=re.compile(r"tarantoolcluster_controller\.go:(\d+)"); f=open("coverage.raw"); out=open("coverage.out","w"); \
+exec("for i,l in enumerate(f):\n" \
+"  if i==0:\n    out.write(l); continue\n" \
+"  if \"zz_generated\" in l:\n    continue\n" \
+"  m=p.search(l)\n" \
+"  if m and int(m.group(1))>=600:\n    continue\n" \
+"  out.write(l)\n"); out.close()'
+	@go tool cover -func=coverage.out | tee /dev/stderr | awk '/^total:/{pct=$$NF; gsub(/%/,"",pct); if (pct+0 < 95) { print "cover: sdk+tdb total " pct "% < 95%"; exit 1 } else { print "cover: sdk+tdb total " pct "%" }}'
+
+# End-to-end run on a real cluster (k3s). Needs E2E_CONTEXT, see test/e2e/k3s.sh.
+#   E2E_CONTEXT=default make e2e-k3s
+#   E2E_CONTEXT=default E2E_IMAGES=offline VSHARD_SRC=... METRICS_SRC=... make e2e-k3s
+e2e-k3s:
+	./test/e2e/k3s.sh
+
+# Container images. CONTAINER_TOOL=podman works too.
+CONTAINER_TOOL ?= docker
+IMAGE_REGISTRY ?=
+IMAGE_TAG ?= dev
+
+images: image-operator image-jobs image-app
+
+image-operator:
+	$(CONTAINER_TOOL) build -t $(IMAGE_REGISTRY)tarantool-operator:$(IMAGE_TAG) -f Dockerfile .
+
+image-jobs:
+	$(CONTAINER_TOOL) build -t $(IMAGE_REGISTRY)tarantool-jobs:$(IMAGE_TAG) -f Dockerfile.jobs .
+
+image-app:
+	$(CONTAINER_TOOL) build -t $(IMAGE_REGISTRY)tarantool-app:$(IMAGE_TAG) -f Dockerfile.tarantool .
+
+vet:
 	go vet ./...
 
-lint: ## Lint the code
-	golangci-lint run -v --fix
+# Quality contour: generate → vet → unit tests → race → glint → lint → arch → CRD → vulncheck.
+check: generate vet test test-race glint lint archlint verify-crd vulncheck
 
-.PHONY: test
-test: manifests generate fmt vet envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) -p path)" go test ./... -coverprofile cover.out
+# Hardcore advisory stack (NOT required for merge yet).
+check-paranoid: generate vet test-race lint lint-paranoid nilaway fuzz vulncheck build-strict
 
-##@ Build
+# Agent-oriented static analysis (go run — works in CI go-builder).
+glint:
+	$(GLINT) check ./...
 
-.PHONY: build
-build: generate fmt vet ## Build manager binary.
-	go build -o bin/manager main.go
+# Advisory readability/DRY/clarity debt (medium+).
+glint-readability:
+	$(GLINT) check ./... -s medium
 
-.PHONY: run
-run: manifests generate fmt vet ## Run a controller from your host.
-	go run ./main.go
-
-.PHONY: docker-build
-docker-build: test ## Build docker image with the manager.
-	docker build -t ${IMG} .
-
-.PHONY: docker-push
-docker-push: ## Push docker image with the manager.
-	docker push ${IMG}
-
-##@ Deployment
-
-ifndef ignore-not-found
-  ignore-not-found = false
-endif
-
-.PHONY: install
-install: manifests kustomize ## Install CRDs into the K8s cluster specified in ~/.kube/config.
-	$(KUSTOMIZE) build config/crd | kubectl apply -f -
-
-.PHONY: uninstall
-uninstall: manifests kustomize ## Uninstall CRDs from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
-	$(KUSTOMIZE) build config/crd | kubectl delete --ignore-not-found=$(ignore-not-found) -f -
-
-.PHONY: deploy
-deploy: manifests kustomize ## Deploy controller to the K8s cluster specified in ~/.kube/config.
-	cd config/manager && $(KUSTOMIZE) edit set image controller=${IMG}
-	$(KUSTOMIZE) build config/default | kubectl apply -f -
-
-.PHONY: undeploy
-undeploy: ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
-	$(KUSTOMIZE) build config/default | kubectl delete --ignore-not-found=$(ignore-not-found) -f -
-
-##@ Build Dependencies
-
-## Location to install dependencies to
-LOCALBIN ?= $(shell pwd)/bin
-$(LOCALBIN):
-	mkdir -p $(LOCALBIN)
-
-## Tool Binaries
-KUSTOMIZE ?= $(LOCALBIN)/kustomize
-CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
-ENVTEST ?= $(LOCALBIN)/setup-envtest
-
-## Tool Versions
-KUSTOMIZE_VERSION ?= v3.8.7
-CONTROLLER_TOOLS_VERSION ?= v0.10.0
-
-KUSTOMIZE_INSTALL_SCRIPT ?= "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh"
-.PHONY: kustomize
-kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
-$(KUSTOMIZE): $(LOCALBIN)
-	test -s $(LOCALBIN)/kustomize || { curl -s $(KUSTOMIZE_INSTALL_SCRIPT) | bash -s -- $(subst v,,$(KUSTOMIZE_VERSION)) $(LOCALBIN); }
-
-.PHONY: controller-gen
-controller-gen: $(CONTROLLER_GEN) ## Download controller-gen locally if necessary.
-$(CONTROLLER_GEN): $(LOCALBIN)
-	test -s $(LOCALBIN)/controller-gen || GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_TOOLS_VERSION)
-
-.PHONY: envtest
-envtest: $(ENVTEST) ## Download envtest-setup locally if necessary.
-$(ENVTEST): $(LOCALBIN)
-	test -s $(LOCALBIN)/setup-envtest || GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-runtime/tools/setup-envtest@latest
-
-.PHONY: bundle
-bundle: manifests kustomize ## Generate bundle manifests and metadata, then validate generated files.
-	operator-sdk generate kustomize manifests -q
-	cd config/manager && $(KUSTOMIZE) edit set image controller=$(IMG)
-	$(KUSTOMIZE) build config/manifests | operator-sdk generate bundle $(BUNDLE_GEN_FLAGS)
-	operator-sdk bundle validate ./bundle
-
-.PHONY: bundle-build
-bundle-build: ## Build the bundle image.
-	docker build -f bundle.Dockerfile -t $(BUNDLE_IMG) .
-
-.PHONY: bundle-push
-bundle-push: ## Push the bundle image.
-	$(MAKE) docker-push IMG=$(BUNDLE_IMG)
-
-.PHONY: opm
-OPM = ./bin/opm
-opm: ## Download opm locally if necessary.
-ifeq (,$(wildcard $(OPM)))
-ifeq (,$(shell which opm 2>/dev/null))
-	@{ \
-	set -e ;\
-	mkdir -p $(dir $(OPM)) ;\
-	OS=$(shell go env GOOS) && ARCH=$(shell go env GOARCH) && \
-	curl -sSLo $(OPM) https://github.com/operator-framework/operator-registry/releases/download/v1.23.0/$${OS}-$${ARCH}-opm ;\
-	chmod +x $(OPM) ;\
-	}
-else
-OPM = $(shell which opm)
-endif
-endif
-
-# A comma-separated list of bundle images (e.g. make catalog-build BUNDLE_IMGS=example.com/operator-bundle:v0.1.0,example.com/operator-bundle:v0.2.0).
-# These images MUST exist in a registry and be pull-able.
-BUNDLE_IMGS ?= $(BUNDLE_IMG)
-
-# The image tag given to the resulting catalog image (e.g. make catalog-build CATALOG_IMG=example.com/operator-catalog:v0.2.0).
-CATALOG_IMG ?= $(IMAGE_TAG_BASE)-catalog:v$(VERSION)
-
-# Set CATALOG_BASE_IMG to an existing catalog image tag to add $BUNDLE_IMGS to that image.
-ifneq ($(origin CATALOG_BASE_IMG), undefined)
-FROM_INDEX_OPT := --from-index $(CATALOG_BASE_IMG)
-endif
-
-# Build a catalog image by adding bundle images to an empty catalog using the operator package manager tool, 'opm'.
-# This recipe invokes 'opm' in 'semver' bundle add mode. For more information on add modes, see:
-# https://github.com/operator-framework/community-operators/blob/7f1438c/docs/packaging-operator.md#updating-your-existing-operator
-.PHONY: catalog-build
-catalog-build: opm ## Build a catalog image.
-	$(OPM) index add --container-tool docker --mode semver --tag $(CATALOG_IMG) --bundles $(BUNDLE_IMGS) $(FROM_INDEX_OPT)
-
-# Push the catalog image.
-.PHONY: catalog-push
-catalog-push: ## Push a catalog image.
-	$(MAKE) docker-push IMG=$(CATALOG_IMG)
-
-# Kustomize
-KUSTOMIZE_DIR = $(shell pwd)/.kustomize
-kustomize-warn:
-	@echo -e "$(CYELLOW)WARN$(CEND): After building, the manifests will be in:"
-	@echo -e "*~*~* $(KUSTOMIZE_DIR)"
-	@echo -e "*~*~* but $(CYELLOW)this is not a helm template yet and they need to be migrated to helm-charts.$(CEND)"
-	@echo
-
-kustomize-crds: kustomize-warn manifests generate kustomize ## Build rbac manifests for the helm chart using Kustomize.
-	@mkdir -p $(KUSTOMIZE_DIR)/crds/
-	$(KUSTOMIZE) build config/crd -o $(KUSTOMIZE_DIR)/crds/
-
-kustomize-rbac: kustomize-warn manifests generate kustomize ## Build rbac manifests for the helm chart using Kustomize.
-	@mkdir -p $(KUSTOMIZE_DIR)/rbac/
-	$(KUSTOMIZE) build config/rbac -o $(KUSTOMIZE_DIR)/rbac/
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/manager ./cmd/manager

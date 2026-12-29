@@ -1,0 +1,11 @@
+apiVersion: v2
+name: tarantool-operator
+description: Tarantool Community Edition lifecycle operator for any Kubernetes cluster
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - tarantool
+  - operator
+maintainers:
+  - name: tarantool-operator

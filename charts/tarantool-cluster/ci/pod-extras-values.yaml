@@ -1,0 +1,18 @@
+storage:
+  initContainers:
+    - name: init-perm
+      image: busybox
+  volumes:
+    - name: extra
+      emptyDir: {}
+  volumeMounts:
+    - name: extra
+      mountPath: /extra
+  env:
+    - name: FOO
+      value: bar
+  containers:
+    - name: sidecar
+      image: busybox
+router:
+  nodeSelector: {disk: ssd}

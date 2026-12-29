@@ -1,0 +1,4 @@
+# Packages for `make nilaway` (one per line). Start small; expand as debt clears.
+./pkg/sdk/config
+./pkg/sdk/instance
+./cmd/instance-manager

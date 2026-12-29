@@ -1,0 +1,244 @@
+##############################################################################
+# Standalone tarantool-operator chart — full values reference (kind / any kube)
+#
+# Installs: CRD (templates from files/crds/) + ServiceAccount + RBAC + lifecycle Deployment.
+# Safe defaults for kind. Override images for stage/prod registries.
+#
+# CRDs are in templates (not Helm's crds/ folder) so `helm upgrade` updates the schema.
+#
+# Example overlays (helm -f):
+#   charts/tarantool-operator/examples/stage-registry.yaml  # corp registry images
+#   charts/tarantool-operator/examples/webhook.yaml              # admission (Helm genCA)
+#   charts/tarantool-operator/examples/webhook-cert-manager.yaml # admission + cert-manager
+#
+#   helm upgrade --install tarantool-op ./charts/tarantool-operator -n tarantool-system \
+#     --create-namespace -f charts/tarantool-operator/examples/stage-registry.yaml
+##############################################################################
+
+# --- CRD (install + upgrade via Helm templates) ------------------------------
+# Helm's special crds/ directory only applies on first install — we ship the CRD
+# from files/crds via templates/crd.yaml instead.
+crds:
+  # Set false if you manage the CRD out-of-band (`make charts-apply-crd`).
+  install: true
+  # Keep CRD on helm uninstall so existing TarantoolCluster / TtCluster objects are not deleted.
+  keep: true
+
+operator:
+  apiGroup: tarantool.example.org
+  extraSelectorLabels:
+    control-plane: lifecycle-manager
+  # Prefer top-level extraArgs; operator.extraArgs is a legacy alias in base-operator charts.
+  webhook:
+    validateName: vtarantoolcluster.kb.io
+    mutateName: mtarantoolcluster.kb.io
+    resource: tarantoolclusters
+    validatePath: /validate-tarantool-example-org-v1alpha1-tarantoolcluster
+    mutatePath: /validate-tarantool-example-org-v1alpha1-tarantoolcluster
+
+# --- Helm naming -------------------------------------------------------------
+nameOverride: ""
+fullnameOverride: "tarantool-operator"
+
+# Target namespace for chart objects (Deployment, SA, RoleBindings).
+# Empty → helm --namespace / .Release.Namespace.
+namespace: ""
+#   tarantool-system
+
+# Extra labels on all chart objects (Deployment, SA, RBAC).
+commonLabels: {}
+#   team: tdb
+
+# --- Lifecycle manager image -------------------------------------------------
+# Go controller (cntdb reconcile). Kind: `docker build -t tarantool-operator:dev .`
+image:
+  repository: tarantool-operator
+  tag: "dev"
+  pullPolicy: IfNotPresent
+  # Optional: full override, ignores repository/tag when set.
+  # full: registry.example.com/tarantool-operator:0.1.0
+
+# Optional registry prefix prepended to image.repository and jobsImage.repository
+# when full name is not absolute (no "/" with registry host). Empty = unused.
+imageRegistry: ""
+#   registry.example.com
+
+imagePullSecrets: []
+#   - name: regcred
+
+# --- Jobs image (passed as --jobs-image) -------------------------------------
+# Must contain: tt, rclone, kubectl. Used by bootstrap/publish/backup/restore/…
+# Kind default is short; stage/prod: use examples/stage-registry.yaml or set full.
+jobsImage:
+  repository: tarantool-jobs
+  tag: "dev"
+  pullPolicy: IfNotPresent
+  # full: registry.example.com/tarantool-jobs:0.1.0
+
+# Instance Manager image for storage/router pods (contains /tarantool-im).
+# Empty → same as operator image.
+instanceManager:
+  image:
+    repository: ""
+    tag: ""
+    full: ""
+
+# --- Controller runtime ------------------------------------------------------
+replicaCount: 1
+
+leaderElect: true
+
+# Parallel reconciles across TarantoolDB CRs (same object still serialized).
+maxConcurrentReconciles: 10
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+  # minAvailable: 1
+
+# Manager listen addresses (--metrics-bind-address / --health-probe-bind-address).
+# Secure metrics: HTTPS + TokenReview/SubjectAccessReview (controller-runtime FilterProvider).
+# Binding to 127.0.0.1 alone is NOT auth — do not use prometheus.io/scrape on plain :8080.
+metrics:
+  secure: true
+  bindAddress: ":8443"
+  # Optional ClusterIP for scrapers (HTTPS :8443). Bind Prometheus SA to *-metrics-reader.
+  service:
+    enabled: false
+    type: ClusterIP
+    port: 8443
+    annotations: {}
+    # Do NOT set prometheus.io/scrape here — endpoint requires bearer token + RBAC.
+
+health:
+  bindAddress: ":8081"
+  livenessProbe:
+    initialDelaySeconds: 15
+    periodSeconds: 20
+  readinessProbe:
+    initialDelaySeconds: 5
+    periodSeconds: 10
+
+# Extra args appended after the built-in flags (strings as in container args).
+extraArgs: []
+#   - --zap-log-level=debug
+#   - --zap-devel=true
+
+# Env injected into the manager container (in addition to flags).
+env: []
+#   - name: TARANTOOL_JOBS_IMAGE
+#     value: registry.example/…/tarantool-tt:v0.1.0
+
+envFrom: []
+#   - secretRef:
+#       name: tarantool-operator-env
+
+# hostNetwork: use for local minikube when kube-apiserver cannot reach pod IPs
+# (common with docker driver). Pair with webhook clientConfig url → 127.0.0.1.
+hostNetwork: false
+
+# --- Admission webhook -------------------------------------------------------
+# Full package when enabled: TLS Secret (Helm genCA) or cert-manager Certificate,
+# Service, ValidatingWebhookConfiguration + MutatingWebhookConfiguration.
+# See charts/tarantool-operator/values.yaml (webhook section).
+webhook:
+  enabled: false
+  port: 9443
+  # Empty → {fullname}-webhook-certs
+  secretName: ""
+  certDir: /tmp/k8s-webhook-server/serving-certs
+  # Prefer cert-manager for rotation in prod (Issuer + Certificate + CA inject).
+  certManager: false
+  # Extra SANs on the serving cert (minikube hostNetwork often needs 127.0.0.1).
+  extraDNSNames: []
+  extraIPs: []
+  # When set (e.g. https://127.0.0.1:9443), VWC/MWC use clientConfig.url instead of Service
+  # (minikube docker driver: apiserver cannot dial pod ClusterIPs).
+  url: ""
+  # Optional force caBundle (base64). Empty → Helm Secret ca.crt / cert-manager inject.
+  caBundle: ""
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+# --- Trust bundle (manager outbound TLS) -------------------------------------
+# Mount trust-manager / BYO CA bundle for the lifecycle manager (registry, APIs).
+# Does NOT create a Bundle CR — provide the Secret in the operator namespace.
+trustBundle:
+  enabled: false
+  existingSecret: ""                  # empty + enabled → {fullname}-ca-certificate-bundle
+  mountPath: /etc/pki/ca-trust/extracted/dp
+  key: ca-bundle.crt
+
+# --- ServiceAccount ----------------------------------------------------------
+serviceAccount:
+  create: true
+  name: tarantool-operator-controller-manager
+  annotations: {}
+  #   eks.amazonaws.com/role-arn: arn:aws:iam::…:role/…
+
+# Create ClusterRole / RoleBindings (set false only if you manage RBAC out-of-band).
+rbac:
+  create: true
+  # Namespaces where the operator may get/create/update Secrets (TarantoolDB CR namespaces).
+  # Empty → Role only in the operator release namespace (single-ns installs).
+  secretNamespaces: []
+  #   - tarantool-demo
+
+# --- Pod template ------------------------------------------------------------
+podLabels: {}
+#   tarantool.example.org/component: tarantool-operator
+
+podAnnotations:
+  kubectl.kubernetes.io/default-container: manager
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+# Container hardening (PSS Restricted + RO rootfs). /tmp is an emptyDir in the Deployment.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+priorityClassName: ""
+
+terminationGracePeriodSeconds: 10
+
+resources:
+  limits:
+    cpu: "2"
+    memory: 2Gi
+  requests:
+    cpu: 500m
+    memory: 512Mi
+
+nodeSelector: {}
+#   kubernetes.io/os: linux
+
+tolerations: []
+#   - key: dedicated
+#     operator: Exists
+#     effect: NoSchedule
+
+affinity: {}
+#   podAntiAffinity:
+#     preferredDuringSchedulingIgnoredDuringExecution:
+#       - weight: 100
+#         podAffinityTerm:
+#           labelSelector:
+#             matchLabels:
+#               control-plane: lifecycle-manager
+#           topologyKey: kubernetes.io/hostname
+
+# Topology spread (optional).
+topologySpreadConstraints: []
+
+# Extra volumes / mounts on the manager pod (e.g. custom CA).
+extraVolumes: []
+extraVolumeMounts: []

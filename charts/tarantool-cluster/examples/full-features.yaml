@@ -1,0 +1,50 @@
+storage:
+  persistence:
+    wal:
+      enabled: true
+      size: 1Gi
+  shardTemplateLabels:
+    "0":
+      example.com/shard: "0"
+    "1":
+      example.com/shard: "1"
+tls:
+  enabled: false
+config:
+  global:
+    memtx:
+      memory: 536870912
+    log:
+      level: info
+  groups:
+    routers:
+      roles:
+        - roles.crud-router
+      replicasets:
+        replicaset-router-0:
+          instances:
+            demo-router-0-0: {}
+        replicaset-router-1:
+          instances:
+            demo-router-1-0: {}
+    storages:
+      roles:
+        - roles.crud-storage
+      replicasets:
+        replicaset-storage-0:
+          instances:
+            demo-storage-0-0: {}
+            demo-storage-0-1: {}
+        replicaset-storage-1:
+          instances:
+            demo-storage-1-0: {}
+            demo-storage-1-1: {}
+# Pre-create S3 Secret (do not put access keys in Helm values) — see backup-box-only.yaml.
+backup:
+  destination: s3://tarantool/full
+  s3SecretName: demo-s3
+  boxBackup:
+    enabled: true
+spaces:
+  - name: demo_space
+    engine: memtx

@@ -1,0 +1,148 @@
+# Hardcore / «paranoia» profile — NOT in make check (use: make lint-paranoid).
+# golangci-lint v2: default:all + max thresholds. Expect thousands of findings on first run.
+version: "2"
+
+run:
+  tests: true
+  timeout: 15m
+
+linters:
+  default: all
+  disable:
+    # Duplicate / superseded
+    - cyclop # overlaps gocyclo
+    - wsl # deprecated; wsl_v5 is the successor
+    # Needs explicit allowlists — configure separately if desired
+    - depguard
+    - gomodguard
+    # K8s / operator noise (re-enable when debt is zero)
+    - lll # long RBAC/kubebuilder lines
+    - varnamelen # i, j, c, h are idiomatic
+    - mnd # port numbers, replica counts
+    - paralleltest
+    - testpackage
+    - thelper
+    - tparallel
+    - tagliatelle # CRD json tags follow kube conventions
+    - ireturn # client.Client / runtime.Object patterns
+    - interfacebloat
+    - exhaustruct # corev1.Pod literal hell
+    - wrapcheck # extremely noisy with k8s client-go
+    - nlreturn # blank line before return — taste
+    - wsl_v5 # empty-line zealotry; enable in a dedicated cleanup PR
+    - maintidx # obscure metric
+    - gochecknoglobals # scheme/setup globals in cmd/
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+    staticcheck:
+      checks:
+        - all
+        - "-ST1000"
+        - "-ST1003"
+    errorlint:
+      comparison: true
+      asserts: true
+    gosec:
+      severity: low
+      confidence: low
+      excludes:
+        - G204 # intentional exec in cmd/instance-manager
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+        - experimental
+        - opinionated
+      disabled-checks:
+        - hugeParam
+        - rangeValCopy
+        - whyNoLint
+    gocyclo:
+      min-complexity: 12
+    nestif:
+      min-complexity: 5
+    funlen:
+      lines: 80
+      statements: 45
+    dupl:
+      threshold: 60
+    goconst:
+      min-len: 3
+      min-occurrences: 2
+      ignore-tests: false
+    forbidigo:
+      forbid:
+        - pattern: ^fmt\.Print(f|ln)?$
+        - pattern: ^log\.(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)$
+        - pattern: ^panic$
+          msg: no panic in library code; return errors
+      exclude-godoc-examples: true
+    revive:
+      severity: error
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: if-return
+        - name: increment-decrement
+        - name: var-declaration
+        - name: range
+        - name: receiver-naming
+        - name: time-naming
+        - name: unexported-return
+        - name: indent-error-flow
+        - name: errorf
+        - name: empty-block
+        - name: superfluous-else
+        - name: unused-parameter
+        - name: unreachable-code
+        - name: redefines-builtin-id
+        - name: early-return
+        - name: exported
+          arguments:
+            - checkPrivateReceivers
+            - sayRepetitiveInsteadOfStutters
+    exhaustive:
+      default-signifies-exhaustive: true
+  exclusions:
+    generated: strict
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+    rules:
+      - linters:
+          - forbidigo
+        path: cmd/
+      - linters:
+          - revive
+        text: "unused-parameter"
+        path: _test\.go
+      - linters:
+          - funlen
+          - dupl
+          - gocyclo
+          - nestif
+          - mnd
+        path: _test\.go
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+      - zz_generated.*\.go$
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  exclusions:
+    generated: strict
+    paths:
+      - zz_generated.*\.go$

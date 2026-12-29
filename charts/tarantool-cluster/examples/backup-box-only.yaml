@@ -1,0 +1,16 @@
+# Box backup only — create the S3 Secret out-of-band (not via Helm values):
+#
+#   kubectl -n tarantool-demo create secret generic demo-s3 \
+#     --from-literal=AWS_ACCESS_KEY_ID=minio \
+#     --from-literal=AWS_SECRET_ACCESS_KEY=minio123 \
+#     --from-literal=AWS_REGION=us-east-1 \
+#     --from-literal=RCLONE_S3_ENDPOINT=http://minio.minio.svc:9000 \
+#     --from-literal=RCLONE_S3_PROVIDER=Other
+#
+backup:
+  destination: s3://tarantool/demo
+  s3SecretName: demo-s3
+  boxBackup:
+    enabled: true
+    schedule: "*/15 * * * *"
+    retentionCount: 5
