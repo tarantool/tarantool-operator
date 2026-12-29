@@ -1,0 +1,15 @@
+{{- if .Values.crds.install }}
+{{- range $path, $_ := .Files.Glob "files/crds/*.yaml" }}
+---
+{{- $raw := $.Files.Get $path }}
+{{- if not $raw }}
+{{- fail (printf "missing %s — run make charts-sync-crd" $path) }}
+{{- end }}
+{{- if and $.Values.crds.keep (not (contains "helm.sh/resource-policy: keep" $raw)) }}
+{{- $from := "metadata:\n  annotations:\n    controller-gen.kubebuilder.io/version:" -}}
+{{- $to := "metadata:\n  annotations:\n    helm.sh/resource-policy: keep\n    controller-gen.kubebuilder.io/version:" -}}
+{{- $raw = replace $from $to $raw }}
+{{- end }}
+{{ $raw }}
+{{- end }}
+{{- end }}

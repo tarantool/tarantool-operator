@@ -1,0 +1,33 @@
+# Smallest working cluster: one router and one storage instance on the native
+# Tarantool sharding roles. It needs only the vshard module in the app image
+# and is the config the end-to-end run installs.
+#
+#   helm upgrade --install demo ./charts/tarantool-cluster -n tarantool-demo \
+#     -f charts/tarantool-cluster/examples/minimal.yaml \
+#     --set image.repository=<your app image> --set image.tag=<tag> \
+#     --set storage.persistence.storageClassName=<class>
+#
+# The chart defaults list the crud roles, so the lists are emptied here. Use
+# examples/ce.yaml for a cluster on the crud roles.
+
+configDelivery:
+  type: file
+
+name: demo
+
+clientPasswordSecret:
+  create: true
+
+config:
+  global:
+    replication:
+      failover: election
+  groups:
+    routers:
+      roles: []
+      sharding:
+        roles: [router]
+    storages:
+      roles: []
+      sharding:
+        roles: [storage]

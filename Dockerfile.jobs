@@ -1,0 +1,37 @@
+# Jobs image: what the operator's one-shot Jobs run (bootstrap, config publish,
+# backup, restore). The scripts need tt, kubectl and rclone plus a POSIX shell.
+#
+#   docker build -f Dockerfile.jobs -t tarantool-jobs:dev .
+#
+# The base is the official Tarantool image, which already ships tt.
+# Pin the tool versions with --build-arg. Each download is checked against the
+# checksum file published next to it.
+ARG TARANTOOL_VERSION=3.9
+ARG KUBECTL_VERSION=v1.33.0
+ARG RCLONE_VERSION=v1.69.1
+
+FROM docker.io/library/alpine:3.21 AS fetch
+ARG KUBECTL_VERSION
+ARG RCLONE_VERSION
+ARG TARGETARCH=amd64
+RUN apk add --no-cache curl unzip
+WORKDIR /dl
+RUN set -eux; \
+    curl -fsSLo kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl"; \
+    curl -fsSLo kubectl.sha256 "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl.sha256"; \
+    echo "$(cat kubectl.sha256)  kubectl" | sha256sum -c -; \
+    chmod +x kubectl
+RUN set -eux; \
+    zip="rclone-${RCLONE_VERSION}-linux-${TARGETARCH}.zip"; \
+    curl -fsSLo "$zip" "https://downloads.rclone.org/${RCLONE_VERSION}/${zip}"; \
+    curl -fsSLo SHA256SUMS "https://downloads.rclone.org/${RCLONE_VERSION}/SHA256SUMS"; \
+    grep " ${zip}\$" SHA256SUMS | sha256sum -c -; \
+    unzip -j "$zip" "rclone-${RCLONE_VERSION}-linux-${TARGETARCH}/rclone" -d /dl; \
+    chmod +x rclone
+
+FROM docker.io/tarantool/tarantool:${TARANTOOL_VERSION} AS jobs
+COPY --from=fetch /dl/kubectl /usr/local/bin/kubectl
+COPY --from=fetch /dl/rclone /usr/local/bin/rclone
+USER root
+ENTRYPOINT []
+CMD ["/bin/sh"]

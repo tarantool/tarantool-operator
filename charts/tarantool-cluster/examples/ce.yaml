@@ -1,0 +1,41 @@
+# Overlay with file config delivery.
+#
+#   helm upgrade --install demo ./charts/tarantool-cluster -n tarantool-demo \
+#     --create-namespace -f charts/tarantool-cluster/examples/ce.yaml
+
+configDelivery:
+  type: file
+
+name: demo
+
+image:
+  repository: tarantool-app
+  tag: "dev"
+
+clientPasswordSecret:
+  create: true
+
+# Required. Pick a class from `kubectl get storageclass`.
+storage:
+  persistence:
+    storageClassName: standard
+
+config:
+  global:
+    replication:
+      failover: election
+  groups:
+    routers:
+      roles:
+        - roles.crud-router
+      replicasets:
+        replicaset-router-0:
+          instances:
+            demo-router-0-0: {}
+    storages:
+      roles:
+        - roles.crud-storage
+      replicasets:
+        replicaset-storage-0:
+          instances:
+            demo-storage-0-0: {}

@@ -1,0 +1,10 @@
+apiVersion: v2
+name: tarantool-cluster
+description: Tarantool cluster custom resources (TarantoolCluster, TarantoolStorage, TarantoolRouters) for any Kubernetes. Pairs with charts/tarantool-operator.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - tarantool
+maintainers:
+  - name: tarantool-operator

@@ -1,0 +1,15 @@
+# Gremlins mutation testing — pkg/sdk/config (start small).
+# https://gremlins.dev/latest/configuration/
+gremlins:
+  mutants:
+    types:
+      - CONDITIONALS_NEGATION
+      - CONDITIONALS_BOUNDARY
+      - ARITHMETIC_BASE
+      - INCREMENT_DECREMENT
+      - INVERT_ASSIGNMENTS
+  threshold:
+    efficacy: 0.55
+    coverage: 0.70
+  dry-run: false
+  skip-test-files: true
